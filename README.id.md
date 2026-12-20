@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://go.open-design.ai/?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=opentv&amp;utm_content=readme_en"><img src="docs/assets/readme/badges/opendesign-go.svg" alt="Langganan model OpenDesign Go" /></a>
+  <a href="https://go.open-design.ai/?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=opentv&amp;utm_content=readme_id"><img src="docs/assets/readme/badges/opendesign-go.svg" alt="Langganan model OpenDesign Go" /></a>
   <a href="https://discord.com/invite/M7NnHS9gNa"><img src="docs/assets/readme/badges/discord.svg" alt="Bergabung ke Discord OpenTV" /></a>
   <a href="https://x.com/OpenDesignHQ"><img src="docs/assets/readme/badges/x-opendesignhq.svg" alt="OpenDesign di X (@OpenDesignHQ)" /></a>
   <a href="https://x.com/OpenDesignDevs"><img src="docs/assets/readme/badges/x-opendesigndevs.svg" alt="OpenDesign Developers di X (@OpenDesignDevs)" /></a>
@@ -35,7 +35,8 @@
 - 🤖 **BYOA Native — Sutradarai Drama Pendek Lengkap dengan Agen Coding Anda.** Jalankan bedah naskah, DAG kanvas tak terbatas, keyframe, video, lip-sync, dan mastering FFmpeg langsung dari **GPT-6.3 Astra** (analisis frame / 3D / subtitel), **Codex**, **Claude Code**, **DeepSeek (DSH)**, **Antigravity**, atau **WorkBuddy** melalui **49 Headless MCP tools**.
 - 🎬 **210+ Alur Kerja Drama Pendek Sekali Klik yang Siap Di-Remix.** Mulai dari 210+ templat bawaan untuk drama pendek, motion comic, iklan lip-sync, dan pengujian A/B — ganti pemeran, gaya visual, suara, dan bahasa dalam hitungan menit.
 - 🌍 **Buat Satu Drama Pendek, Monetisasi Secara Global:** 🎨 Buat → 🗣️ Lokalisasi → 💰 Distribusikan. Produksi dengan biaya 1/10 menggunakan **MiniMax H3**, **HappyWan**, **MAGI-2**, dan **Nano Banana 3**, lalu ubah satu storyboard utama menjadi sulih suara EN/JA/KO/ES, lip-sync, dan SRT — monetisasi secara bersamaan di **ReelShort, DramaBox, PineDrama, BUMP, Vigloo, Hongguo, TikTok & Instagram Reels**.
-- 💻 **Local-First & Konkurensi Tanpa Batas.** Folder lokal standar + aplikasi desktop Electron native. Jalankan **100% tanpa perlu login dengan BYOK** (`631+` model), atau login dengan **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_en)** untuk akses terpadu ke LLM terdepan dan model multimodal.
+- 💻 **Local-First & Konkurensi Tanpa Batas.** Folder lokal standar + aplikasi desktop Electron native. Jalankan **100% tanpa perlu login dengan BYOK** (`631+` model), atau login dengan **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_id)** untuk akses terpadu ke LLM terdepan dan model multimodal.
+- 🎥 **[Seedance 2.6 kini tersedia di OpenTV · Hemat hingga 85,7% di desktop](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_id)** — Paket bulanan dan tahunan Pro, Max, serta Ultra mencakup 7 hari penggunaan Seedance 2.6 dengan setengah harga. Pada paket tahunan Ultra OpenTV ($200/bulan untuk tahun pertama), menggunakan seluruh kredit multimodal Anda selama masa penawaran dapat menurunkan biaya video 720p hingga 85,7% dibandingkan tarif resmi. [Penawaran web · Diskon hingga 60% untuk paket tahunan · DeepSeek dengan Go seharga $8 di bulan pertama](https://open-design.ai/pricing/?utm_source=github&utm_medium=referral&utm_campaign=seedance_26_launch&utm_content=readme_opentv_multimodal_plans_id)
 
 <a id="workspace"></a>
 
@@ -141,6 +142,8 @@ cd opentv && npm install
 cp .env.example .env.local   # tambahkan ATLASCLOUD_API_KEY (atau login ke OpenDesign Go di Settings)
 npm run build && npm start   # buka http://127.0.0.1:41730 (`npm run dev` untuk hot reload)
 ```
+
+Instalasi dari kode sumber dan self-hosted tetap memerlukan FFmpeg dan FFprobe. Untuk tautan platform, OpenTV mengutamakan cache terverifikasinya, menggunakan ulang yt-dlp lokal hanya jika SHA-256-nya cocok dengan versi yang ditetapkan, atau mengunduh berkas eksekusi tersebut ke `node_modules/.cache/opentv` saat `npm install` atau `npm ci`. Tidak diperlukan instalasi tingkat sistem. Jika skrip dilewati, hanya manifes yang disalin ke lapisan build Docker, atau penyiapan gagal, tautan platform pertama akan mencoba ulang secara otomatis. Proyek baca-saja menggunakan `~/.opentv/tools` milik pengguna layanan sebagai cadangan. Server memerlukan akses ke GitHub Releases untuk biner yang belum tersedia. Untuk kontainer offline, jalankan `npm run postinstall` dengan kode sumber tersedia selama build dan simpan cache tersebut di image akhir. Unggahan lokal dan tautan video langsung tidak memerlukan yt-dlp. CI atau `OPENTV_SKIP_YTDLP_DOWNLOAD=1` hanya melewati penyiapan saat instalasi. Untuk build CI offline, isi cache sebelum beralih ke mode offline dengan `node --experimental-strip-types -e "import('./server/remake/resolver.ts').then(m => m.resolver.ensure())"`. Atur `NODE_USE_ENV_PROXY=1` pada versi Node yang mendukung untuk pengunduhan melalui proxy.
 
 <a id="agent-wall"></a>
 
@@ -293,7 +296,7 @@ Baca assets/scripts/, tentukan suara karakter yang berbeda, buat panel dengan gp
 
 </details>
 
-> OpenTV tidak memungut biaya langganan perangkat lunak. Tambahkan kunci API Anda sendiri di **Settings → Providers** (AtlasCloud, Fal, WaveSpeed, OpenRouter, OpenAI-compatible) atau login ke **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_en)**.
+> OpenTV tidak memungut biaya langganan perangkat lunak. Tambahkan kunci API Anda sendiri di **Settings → Providers** (AtlasCloud, Fal, WaveSpeed, OpenRouter, OpenAI-compatible) atau login ke **[OpenDesign Go](https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_id)**.
 
 ### 3. Siklus Produksi Otomatis
 
