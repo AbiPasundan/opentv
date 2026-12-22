@@ -1,3 +1,5 @@
+import { localImageFetch } from './local-image.ts';
+import { localModelCount } from './local-probe.ts';
 import { localResponseError } from './local-diagnostics.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ProviderConfig, ProviderTestResult } from '../../shared/types.ts';
@@ -104,17 +106,7 @@ function withTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortS
   return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-export function isTelaEndpointUrl(rawUrl?: string): boolean {
-  const trimmed = (rawUrl || '').trim();
-  if (!trimmed) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.port === '8765';
-  } catch {
-    // fail-open: fall back to substring port check for partial/non-standard URL strings
-    return trimmed.toLowerCase().includes(':8765');
-  }
-}
+export { isTelaEndpointUrl } from '../../shared/local-video-engine.ts';
 
 export function normalizeTelaEndpoints(baseUrl?: string): { rootUrl: string; v1Url: string } {
   const trimmed = (baseUrl || DEFAULT_TELA_URL).trim().replace(/\/+$/, '') || DEFAULT_TELA_URL;
@@ -253,25 +245,21 @@ export async function testTelaConnection(
           return null;
         })) as TelaHealthResponse | null)
       : null;
-    const modelsJson = (await modelsRes.json().catch(() => {
-      // fail-open: /v1/models succeeded with 200; treat unreadable body as unknown count
-      return null;
-    })) as TelaModelsResponse | null;
-    const remoteCount = Array.isArray(modelsJson?.data) ? modelsJson.data.length : undefined;
+    const remoteCount = await localModelCount(modelsRes);
     const version = healthJson?.version || healthJson?.tela_version;
     const gpu = healthJson?.gpu || healthJson?.device;
     const meta = [
       version ? (version.startsWith('v') ? version : `v${version}`) : null,
       gpu || null,
-      remoteCount !== undefined ? `${remoteCount} checkpoints` : null,
+      `${remoteCount} checkpoints`,
     ]
       .filter(Boolean)
       .join(' · ');
 
     return {
       ok: true,
-      message: meta ? `Connected to Tela server (${meta})` : 'Connected to Tela server',
-      modelCount: Math.max(modelCount, remoteCount ?? 0),
+      message: `Connected to Tela server (${meta})`,
+      modelCount: Math.max(modelCount, remoteCount),
       latencyMs: Date.now() - startedAt,
     };
   } catch (err) {
@@ -499,19 +487,12 @@ export async function generateViaTelaImage(
   }
 
   await opts.onProgress?.(hasRefs ? 'Editing image via Tela server...' : 'Generating image via Tela server...');
-  const res = await fetch(endpoint, {
+  const res = await localImageFetch(endpoint, {
     method: 'POST',
     headers: buildHeaders(opts.apiKey, { 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
     signal: withTimeout(opts.signal, 120_000),
   });
-  if (!res.ok) {
-    const errText = await res.text().catch(() => {
-      // fail-open: response body is diagnostic-only when throwing HTTP error
-      return '';
-    });
-    throw localResponseError(res.status, `Tela image request failed (HTTP ${res.status}): ${errText.slice(0, 300)}`);
-  }
 
   const json = (await res.json()) as { data?: Array<{ b64_json?: string; url?: string }> };
   const outputs: TelaMediaOutput[] = [];

@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
+import { FailedVideoOrderReplayError } from '../providers/errors.ts';
 import { FileCache } from '../file-cache.ts';
 import { pipeline } from 'node:stream/promises';
 import { commitImportedAsset } from './import-cancellation.ts';
@@ -49,18 +50,10 @@ import type {
 } from '../../shared/types.ts';
 import { removeAssetThumbnails } from '../media/thumbnails.ts';
 import { extractVideoPosterFrame } from '../media/ffmpeg.ts';
-import {
-  probeImageBufferDimensions,
-  probeImageFileDimensions,
-} from '../media/image-dimensions.ts';
+import { probeImageBufferDimensions, probeImageFileDimensions } from '../media/image-dimensions.ts';
 import { takeKey, takeUsage } from './analytics.ts';
 import { storedAssetIndex, storedCanvas } from './asset-paths.ts';
-import {
-  assetIndexDocument,
-  PROJECT_SCHEMA_VERSION,
-  ProjectSchemaError,
-  readProjectFile,
-} from './schema.ts';
+import { assetIndexDocument, PROJECT_SCHEMA_VERSION, ProjectSchemaError, readProjectFile } from './schema.ts';
 
 export { buildAssetUrl };
 
@@ -304,6 +297,7 @@ export interface CreateProjectInput {
   aspectRatio?: AspectRatio;
   tags?: string[];
   adaptationMeta?: ProjectAdaptationMeta;
+  locale?: string;
   initialCanvasName?: string;
   initialNodes?: CanvasNode[];
   initialEdges?: CanvasEdge[];
@@ -421,8 +415,11 @@ export function clientProject(project: ProjectMetadata) {
   if (!project.videoOrders) return project;
   return {
     ...project,
-    videoOrders: project.videoOrders.map(({ id, jobId, taskId, workspaceId, canvasId, nodeId, status, waitTimedOut, actualCostUsd, inputKey, supersededBy, take }) =>
-      ({ id, jobId, taskId, workspaceId, canvasId, nodeId, status, waitTimedOut, actualCostUsd, inputKey, supersededBy, take: { modelId: take?.modelId } })),
+    videoOrders: project.videoOrders.map(({ id, jobId, taskId, workspaceId, canvasId, nodeId, status, waitTimedOut, actualCostUsd, inputKey, supersededBy, take, compatible }) => ({
+      id, jobId, taskId, workspaceId, canvasId, nodeId, status, waitTimedOut, actualCostUsd, inputKey, supersededBy,
+      take: { modelId: take?.modelId, ...(compatible?.protocol === 'openai-videos' && take?.mode === 'video-to-video' && { mode: take.mode }) },
+      compatible: compatible && { providerId: compatible.providerId, protocol: compatible.protocol },
+    })),
   };
 }
 
@@ -482,13 +479,16 @@ export class ProjectStore {
     }
   }
 
-  constructor(projectsRoot?: string, options: { hosted?: boolean } = {}) {
+  private readonly settingsLocale?: () => Promise<string | undefined>;
+
+  async creationNames(locale?: string) {
+    return (await import('./default-names.ts')).creationNames(locale, this.settingsLocale);
+  }
+
+  constructor(projectsRoot?: string, options: { hosted?: boolean; settingsLocale?: () => Promise<string | undefined> } = {}) {
+    this.settingsLocale = options.settingsLocale;
     this.hosted = options.hosted ?? false;
-    this.projectsRoot = path.resolve(
-      projectsRoot ??
-        process.env.OPENTV_PROJECTS_DIR ??
-        path.join(os.homedir(), 'OpenTVProjects'),
-    );
+    this.projectsRoot = path.resolve(projectsRoot ?? process.env.OPENTV_PROJECTS_DIR ?? path.join(os.homedir(), 'OpenTVProjects'));
   }
 
   // The server and standalone MCP share files but have independent queues.
@@ -700,7 +700,8 @@ export class ProjectStore {
 
     const now = new Date().toISOString();
     const canvasId = 'canvas-1';
-    const canvasName = input.initialCanvasName?.trim() || '画布 1';
+    const names = await this.creationNames(input.locale);
+    const canvasName = input.initialCanvasName?.trim() || names.canvasName();
     const canvasFile = `canvases/${canvasId}.canvas.json`;
 
     const canvas: CanvasDocument = attachCanvasRevision({
@@ -718,7 +719,7 @@ export class ProjectStore {
     const project: ProjectMetadata = {
       schemaVersion: PROJECT_SCHEMA_VERSION,
       id,
-      name: input.name.trim() || '未命名创作项目',
+      name: input.name.trim() || names.project,
       description: input.description,
       kind: input.kind ?? 'short-drama',
       rootDir,
@@ -794,7 +795,10 @@ export class ProjectStore {
         const index = orders.findIndex(o => o.taskId === order.taskId && o.accountHash === order.accountHash
           && o.workspaceId === order.workspaceId);
         const previous = orders[index];
-        if (previous && previous.id !== order.id) throw new Error('Video order already recorded / 视频订单已记录');
+        if (previous && previous.id !== order.id) {
+          const Conflict = previous.compatible && previous.status === 'failed' ? FailedVideoOrderReplayError : Error;
+          throw new Conflict('Video order already recorded / 视频订单已记录');
+        }
         if (previous?.status === 'saved' || previous?.status === 'failed' || (previous?.status === 'succeeded' && order.status === 'pending')) return project;
         if (previous?.status === 'succeeded' || order.status !== 'succeeded') deltaUsd = 0;
         if (previous) orders[index] = { ...order, supersededBy: order.supersededBy ?? previous.supersededBy };
@@ -826,11 +830,7 @@ export class ProjectStore {
 
   async linkFolder(
     absPath: string,
-    opts: {
-      name?: string;
-      kind?: ProjectMetadata['kind'];
-      aspectRatio?: AspectRatio;
-    } = {},
+    opts: { locale?: string; name?: string; kind?: ProjectMetadata['kind']; aspectRatio?: AspectRatio } = {},
   ): Promise<{ project: ProjectMetadata; canvas: CanvasDocument }> {
     // A local folder has no trusted project ID to authorize before opening it.
     if (this.readAccess.getStore()) throw new Error('Project not found');
@@ -849,8 +849,9 @@ export class ProjectStore {
 
   private async linkFolderUnlocked(
     resolvedDir: string,
-    opts: { name?: string; kind?: ProjectMetadata['kind']; aspectRatio?: AspectRatio },
+    opts: { locale?: string; name?: string; kind?: ProjectMetadata['kind']; aspectRatio?: AspectRatio },
   ) {
+    const names = await this.creationNames(opts.locale);
     await this.readAssetIndex(resolvedDir);
     const metaPath = path.join(resolvedDir, 'project.json');
     const now = new Date().toISOString();
@@ -871,7 +872,7 @@ export class ProjectStore {
           schemaVersion: PROJECT_SCHEMA_VERSION,
           id: canvasId,
           projectId: project.id,
-          name: '画布 1',
+          name: names.canvasName(),
           nodes: [],
           edges: [],
           viewport: { x: 0, y: 0, zoom: 1 },
@@ -927,7 +928,7 @@ export class ProjectStore {
         schemaVersion: PROJECT_SCHEMA_VERSION,
         id: canvasId,
         projectId: id,
-        name: '画布 1',
+        name: names.canvasName(),
         nodes: [],
         edges: [],
         viewport: { x: 0, y: 0, zoom: 1 },
@@ -947,7 +948,7 @@ export class ProjectStore {
         canvases: [
           {
             id: canvasId,
-            name: '画布 1',
+            name: names.canvasName(),
             file: canvasFile,
             order: 0,
             nodeCount: 0,
@@ -1016,7 +1017,7 @@ export class ProjectStore {
     projectId: string,
     input: {
       id?: string;
-      name?: string;
+      name?: string; locale?: string;
       nodes?: CanvasNode[];
       edges?: CanvasEdge[];
       viewport?: CanvasViewport;
@@ -1039,11 +1040,7 @@ export class ProjectStore {
         ? sanitizeId(input.id)
         : `canvas-${nextOrder + 1}-${randomUUID().slice(0, 4)}`;
       const existingNames = new Set(project.canvases.map((c) => c.name));
-      let nextNum = nextOrder + 1;
-      while (existingNames.has(`画布 ${nextNum}`)) {
-        nextNum += 1;
-      }
-      const name = input.name?.trim() || `画布 ${nextNum}`;
+      const name = input.name?.trim() || (await this.creationNames(input.locale)).canvasName(nextOrder + 1, existingNames);
       const file = `canvases/${id}.canvas.json`;
       const now = new Date().toISOString();
 
@@ -1257,11 +1254,11 @@ export class ProjectStore {
   async duplicateCanvas(
     projectId: string,
     canvasId: string,
-    newName?: string,
+    newName?: string, locale?: string,
   ): Promise<CanvasDocument> {
     const source = await this.getCanvas(projectId, canvasId);
     return this.createCanvas(projectId, {
-      name: newName?.trim() || `${source.name} 副本`,
+      name: newName?.trim() || `${source.name} ${(await this.creationNames(locale)).copy}`,
       nodes: structuredClone(source.nodes),
       edges: structuredClone(source.edges),
       viewport: source.viewport ? { ...source.viewport } : undefined,

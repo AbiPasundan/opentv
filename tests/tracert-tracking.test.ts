@@ -1,3 +1,4 @@
+import './helpers/source-tracking.ts';
 import { assertMcpTracking } from './helpers/mcp-tracking.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -12,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import './helpers/connection-results.ts';
 import { assertTurnMetrics, startMockCollector, waitForCondition } from './helpers/tracking-collector.ts';
-import { assertLocalDiagnostics, assertExportPairs, assertNoModelGeneration, nodeAttempts } from './helpers/generation-events.ts';
+import { assertEmptyStitches, assertLocalDiagnostics, assertExportPairs, assertNoModelGeneration, nodeAttempts } from './helpers/generation-events.ts';
 import { checkBrowserIdentity } from './helpers/tracking-identity.ts';
 import { launchBrowser } from './helpers/browser.ts';
 import { reportHome } from '../desktop/src/firstFrame.ts';
@@ -39,10 +40,7 @@ import {
   isTelemetryForceDisabled,
   normalizeFeedbackReasons,
   normalizeTracertEnvironment,
-  normalizeTrackingAgentId,
-  normalizeTrackingHostId,
-  normalizeTrackingModelId,
-  normalizeTrackingProvider,
+  normalizeTrackingAgentId, normalizeTrackingHostId, normalizeTrackingModelId, normalizeTrackingProvider,
   normalizeTrackingTemplateId,
   parseBrowserTrackingRuntimeConfig,
   parseTracertEndpoint,
@@ -58,7 +56,7 @@ import {
   sanitizeTrackingProperties,
   toTrackingWorkId,
 } from '../shared/tracking-config.ts';
-import { TRACKING_UI_TIERS, UI_CLICK_REGISTRY, UI_VIEW_REGISTRY } from '../shared/tracking-registry.ts';
+import { agentBalanceExposure, TRACKING_UI_TIERS, UI_CLICK_REGISTRY, UI_VIEW_REGISTRY } from '../shared/tracking-registry.ts';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -396,9 +394,12 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.equal(isAutomatedTestRuntime({}, ['--test-reporter=spec']), true);
     assert.equal(isAutomatedTestRuntime({ NODE_ENV: 'production' }, []), false);
 
+    assert.deepEqual(sanitizeTrackingProperties(agentBalanceExposure(true)), { option_value: 'preflight' });
+    assert.deepEqual(sanitizeTrackingProperties(agentBalanceExposure(false)), { option_value: 'server_402' });
     const sanitized = sanitizeTrackingProperties({
       product: 'opentv',
       duration_ms: 120, install_evidence: 'reported_error', error_category: 'file_busy',
+      node_id: 'private node label', requested_count: 5, succeeded_count: -1, failed_count: 'private',
       badNum: Number.NaN,
       undefKey: undefined,
       prompt: 'secret story prompt',
@@ -2856,14 +2857,14 @@ exec sleep 30`);
       normalizeFeedbackReasons(['off_target', '不合预期', 'too_slow', 'off_target', 'free text']),
       ['off_target', 'too_slow'],
     );
-
-    // Structured error classification splits 402/403/401 accurately
     assert.equal(classifyTrackingError({ billing: { code: 'insufficient_balance' } }), 'insufficient_balance');
     assert.equal(classifyTrackingError({ status: 402 }), 'insufficient_balance');
     assert.equal(classifyTrackingError({ billing: { code: 'tier_limit_exceeded' } }), 'tier_limit_exceeded');
     assert.equal(classifyTrackingError({ status: 403 }), 'tier_limit_exceeded');
     assert.equal(classifyTrackingError({ authExpired: true }), 'auth_expired');
     assert.equal(classifyTrackingError({ status: 401 }), 'auth_expired');
+    assert.equal(classifyTrackingError({ code: 'input_image_rejected' }), 'content_policy');
+    assert.equal(classifyTrackingError(new Error('InputImageSensitiveContentDetected.PrivacyInformation')), 'content_policy');
   });
 
   it('tracks single-emitter executor generations (single + batch zero double-count), external MCP business events, and turn feedback', async (t) => {
@@ -2946,11 +2947,10 @@ exec sleep 30`);
       assert.deepEqual(singleGens.map(e => e.properties?.attempt_no), [1, 2]);
       for (const gen of singleGens) {
         assertNoModelGeneration(gen.properties!);
-        assert.equal(gen.properties?.caller, 'ui');
-        assert.equal(gen.properties?.run_scope, 'single_node');
-        assert.equal(gen.properties?.work_id, project.id);
-        assert.equal(gen.properties?.node_type, 'text');
-        assert.equal(gen.properties?.outcome, 'success');
+        assert.partialDeepStrictEqual(gen.properties, { caller: 'ui', run_scope: 'single_node', work_id: project.id,
+          node_type: 'text', outcome: 'success', requested_count: 1, succeeded_count: 1, failed_count: 0 });
+        assert.match(String(gen.properties?.node_id), /^[0-9a-f]{64}$/);
+        assert.equal(gen.properties?.node_id, singleGens[0].properties?.node_id);
       }
 
       // 4. Batch workflow run -> emits 2 sub-node generation_finished (run_scope='workflow') + 1 workflow_run_finished
@@ -2977,13 +2977,11 @@ exec sleep 30`);
         assert.equal(gen.properties?.caller, 'ui');
         assert.equal(gen.properties?.work_id, project.id);
       }
-      assert.equal(wfRuns[0].properties?.total_nodes, 2);
-      assert.equal(wfRuns[0].properties?.executed_nodes, 2);
-      assert.equal(wfRuns[0].properties?.succeeded_nodes, 2);
-      assert.equal(wfRuns[0].properties?.failed_nodes, 0);
-      assert.equal(wfRuns[0].properties?.cancelled_nodes, 0);
-      assert.equal(wfRuns[0].properties?.caller, 'ui');
-      assert.equal(wfRuns[0].properties?.work_id, project.id);
+      assert.partialDeepStrictEqual(wfRuns[0].properties, {
+        total_nodes: 2, executed_nodes: 2, succeeded_nodes: 2, failed_nodes: 0, cancelled_nodes: 0,
+        caller: 'ui', work_id: project.id,
+      });
+      assert.equal(wfRuns[0].properties?.failure_stage, undefined);
 
       // 5. External MCP calls emit business events with caller='external_mcp'
       collector.reset();
@@ -3113,13 +3111,12 @@ exec sleep 30`);
       assert.ok((await runNode(failNodeId)).status >= 400);
       await handle.tracker.flush(3000);
       const failedAttempts = await nodeAttempts(collector.events, 'image', 2);
-      assert.deepEqual(
-        failedAttempts.map((e) => e.properties?.attempt_no),
-        [1, 2],
-        'Failed generation retries must increment attempt_no monotonically',
-      );
+      assert.deepEqual(failedAttempts.map((e) => e.properties?.attempt_no), [1, 2],
+        'Failed generation retries must increment attempt_no monotonically');
+      assert.notEqual(failedAttempts[0].properties?.node_id, singleGens[0].properties?.node_id);
 
       for (const attempt of failedAttempts) {
+        assert.partialDeepStrictEqual(attempt.properties, { requested_count: 1, succeeded_count: 0, failed_count: 1 });
         assert.equal(attempt.properties?.estimated_cost_usd, 'unknown');
         assert.equal(attempt.properties?.estimated_cost_usd_unknown_reason, 'failure');
       }
@@ -3151,12 +3148,13 @@ exec sleep 30`);
           collector.events.filter((e) => e.event === 'generation_finished').length >= 2,
       );
       const mixedSummary = collector.events.find((e) => e.event === 'workflow_run_finished');
-      assert.equal(mixedSummary?.properties?.total_nodes, 2);
-      assert.equal(mixedSummary?.properties?.executed_nodes, 2, 'Workflow summary must tally every settled node before throwing');
-      assert.equal(mixedSummary?.properties?.succeeded_nodes, 1);
-      assert.equal(mixedSummary?.properties?.failed_nodes, 1);
-      assert.equal(mixedSummary?.properties?.cancelled_nodes, 0);
-      assert.equal(mixedSummary?.properties?.outcome, 'failure');
+      const failed = collector.events.find(e => e.event === 'generation_finished' && e.properties?.outcome === 'failure');
+      assert.ok(failed?.properties?.generation_id);
+      assert.partialDeepStrictEqual(mixedSummary?.properties, {
+        total_nodes: 2, executed_nodes: 2, succeeded_nodes: 1, failed_nodes: 1, cancelled_nodes: 0,
+        outcome: 'failure', error_category: 'runtime', failed_node_type: 'image', failure_stage: 'generate',
+        failed_generation_id: failed.properties.generation_id, failure_reason: 'other',
+      });
 
       // 8. Stdio MCP deps seed surface='external_mcp' for business terminal events (not 'server')
       collector.reset();
@@ -3194,7 +3192,6 @@ exec sleep 30`);
         ),
       );
 
-      // 9. Video reuse fast-path and NodeValidationError exits must not advance attempt_no before the next real generation
       collector.reset();
       const reuseProject = await handle.store.createProject({
         name: 'Video Reuse Attempt Test',
@@ -3420,12 +3417,8 @@ exec sleep 30`);
       );
       assert.ok(failedStitch, 'Pre-stitch validation failure must emit export_finished with failure outcome');
       assertExportPairs(collector.events, 1, created.project.id);
-      const empty = await fetch(`${url}/api/projects/${created.project.id}/canvases/${created.canvas.id}/stitch?wait=1`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clipPaths: [] }),
-      });
-      assert.equal(empty.status, 400);
-      await handle.tracker.flush();
-      assertExportPairs(collector.events, 2, created.project.id);
+      await assertEmptyStitches(`${url}/api/projects/${created.project.id}/canvases/${created.canvas.id}/stitch?wait=1`,
+        created.project.id, handle.tracker, collector.events);
     } finally {
       await handle.close();
       await collector.close();
